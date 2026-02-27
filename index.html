@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>AI 小助手</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: { extend: { fontFamily: { sans: [' system-ui', 'sans-serif'] } } }
+    }
+  </script>
+  <style>
+    :root { --bg: #0f0f17; --msg-user: #3b82f6; --msg-bot: #1e293b; }
+    [data-theme="light"] { --bg: #f8fafc; --msg-user: #2563eb; --msg-bot: #e2e8f0; }
+    .message { max-width: 80%; }
+    .user-message { background: var(--msg-user); color: white; }
+    .bot-message { background: var(--msg-bot); }
+    #chat-container { scroll-behavior: smooth; }
+  </style>
+</head>
+<body class="bg-[var(--bg)] text-slate-100 min-h-screen flex flex-col">
+
+  <header class="bg-black/40 backdrop-blur-md border-b border-white/10 p-3 flex justify-between items-center sticky top-0 z-10">
+    <div class="text-lg font-semibold">AI 聊天室</div>
+    <button id="themeToggle" class="text-2xl hover:scale-110 transition">🌙</button>
+  </header>
+
+  <main class="flex-1 overflow-hidden flex flex-col">
+    <div id="chat-container" class="flex-1 overflow-y-auto p-4 space-y-4 pb-24">
+      <!-- 消息会在这里被插入 -->
+    </div>
+
+    <div class="fixed bottom-0 left-0 right-0 bg-black/60 backdrop-blur-lg border-t border-white/10 p-4">
+      <form id="chat-form" class="max-w-4xl mx-auto flex gap-3">
+        <input 
+          id="user-input" 
+          type="text" 
+          placeholder="问点什么吧..." 
+          autocomplete="off"
+          class="flex-1 bg-white/10 rounded-full px-6 py-3 outline-none border border-white/20 focus:border-blue-500 transition text-white placeholder:text-slate-400"
+        />
+        <button 
+          type="submit"
+          class="bg-blue-600 hover:bg-blue-700 px-6 py-3 rounded-full font-medium transition disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          发送
+        </button>
+      </form>
+    </div>
+  </main>
+
+  <script>
+    // ======== 配置区 ———— 必须修改这里 ========
+    const API_URL = "https://api.deepseek.com/v1/chat/completions";   // 或 openai、硅基流动、通义、Claude、Gemini 等
+    const API_KEY  = "sk-你的deepseek-api-key";                      // ←←← 改这里！
+    const MODEL    = "deepseek-chat";                                 // deepseek-chat / deepseek-reasoner / qwen-max / claude-3-5-sonnet-20241022 等
+
+    // 系统提示词（可改成你想要的角色）
+    const SYSTEM_PROMPT = "你是一个聪明、幽默、有点毒舌但很贴心的 AI 助手，用自然、口语化的中文回复。";
+
+    // =============================================
+
+    const chatContainer = document.getElementById("chat-container");
+    const form = document.getElementById("chat-form");
+    const input = document.getElementById("user-input");
+    const themeBtn = document.getElementById("themeToggle");
+
+    let messages = [{ role: "system", content: SYSTEM_PROMPT }];
+
+    // 切换深色/浅色
+    themeBtn.onclick = () => {
+      document.documentElement.dataset.theme = 
+        document.documentElement.dataset.theme === "light" ? "" : "light";
+      themeBtn.textContent = document.documentElement.dataset.theme === "light" ? "☀️" : "🌙";
+    };
+
+    // 添加一条消息到界面
+    function addMessage(content, isUser = false) {
+      const div = document.createElement("div");
+      div.className = `message flex ${isUser ? "justify-end" : "justify-start"} animate-fade-in`;
+      
+      const bubble = document.createElement("div");
+      bubble.className = `message px-5 py-3 rounded-2xl ${isUser ? "user-message" : "bot-message"}`;
+      bubble.innerHTML = content.replace(/\n/g, "<br>");
+      
+      div.appendChild(bubble);
+      chatContainer.appendChild(div);
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+
+    // 显示“正在思考...” 
+    function showTyping() {
+      const typing = document.createElement("div");
+      typing.id = "typing";
+      typing.className = "flex justify-start message";
+      typing.innerHTML = `
+        <div class="bot-message px-5 py-3 rounded-2xl flex items-center gap-2">
+          <div class="w-2 h-2 bg-slate-400 rounded-full animate-bounce [animation-delay:-0.3s]"></div>
+          <div class="w-2 h-2 bg-slate-400 rounded-full animate-bounce"></div>
+          <div class="w-2 h-2 bg-slate-400 rounded-full animate-bounce [animation-delay:0.3s]"></div>
+        </div>`;
+      chatContainer.appendChild(typing);
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+      return typing;
+    }
+
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+
+      addMessage(text, true);
+      input.value = "";
+      
+      const typingIndicator = showTyping();
+
+      try {
+        messages.push({ role: "user", content: text });
+
+        const res = await fetch(API_URL, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${API_KEY}`
+          },
+          body: JSON.stringify({
+            model: MODEL,
+            messages: messages,
+            temperature: 0.7,
+            stream: false   // 想看打字机效果可以改成 true 并处理流式返回
+          })
+        });
+
+        if (!res.ok) throw new Error(await res.text());
+
+        const data = await res.json();
+        const reply = data.choices[0].message.content;
+
+        messages.push({ role: "assistant", content: reply });
+
+        typingIndicator.remove();
+        addMessage(reply);
+
+      } catch (err) {
+        typingIndicator.remove();
+        addMessage(`<span class="text-red-400">出错了：${err.message}</span>`);
+      }
+    };
+
+    // 按 Enter 发送（Shift+Enter 换行）
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        form.dispatchEvent(new Event("submit"));
+      }
+    });
+
+    // 首次欢迎语（可选）
+    // addMessage("嘿～我是你的 AI 小伙伴，有什么想聊的吗？😏", false);
+  </script>
+</body>
+</html>
